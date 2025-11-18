@@ -1,9 +1,9 @@
 version: '3.8'
 
 services:
-  # Central DB (All services will be connected)
+  # دیتابیس مشترک (هر سرویس بعداً می‌تونه دیتابیس جدا هم داشته باشه)
   postgres:
-    image: postgres:15
+    image: postgres:15-alpine
     environment:
       POSTGRES_USER: shopuser
       POSTGRES_PASSWORD: shoppass
@@ -16,11 +16,10 @@ services:
       test: ["CMD-SHELL", "pg_isready -U shopuser -d shopdb"]
       interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
 
-  # Redis for chache and session
   redis:
-    image: redis:7
+    image: redis:7-alpine
     ports:
       - "6379:6379"
     healthcheck:
@@ -29,12 +28,11 @@ services:
       timeout: 3s
       retries: 5
 
-  # RabbitMQ
   rabbitmq:
-    image: rabbitmq:3-management
+    image: rabbitmq:3-management-alpine
     ports:
       - "5672:5672"     # AMQP
-      - "15672:15672"   # Managment
+      - "15672:15672"   # Management UI → http://localhost:15672
     environment:
       RABBITMQ_DEFAULT_USER: guest
       RABBITMQ_DEFAULT_PASS: guest
@@ -42,7 +40,48 @@ services:
       test: ["CMD", "rabbitmqctl", "status"]
       interval: 10s
       timeout: 5s
-      retries: 5
+      retries: 10
+
+  # ──────────────────────────
+  # Inventory Services
+  # ──────────────────────────
+  inventory:
+    build: ../services/inventory
+    command: python manage.py runserver 0.0.0.0:8000
+    volumes:
+      - ../services/inventory:/app
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      - DEBUG=1
+
+  # Inventory Real Consumer (pika) – for saga compensation
+  inventory_consumer:
+    build: ../services/inventory
+    command: python -c "from core.rabbitmq import start_inventory_consumer; start_inventory_consumer()"
+    volumes:
+      - ../services/inventory:/app
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # inventory_worker:
+  #   build: ../services/inventory
+  #   command: celery -A inventory_project worker -l info
+  #   volumes:
+  #     - ../services/inventory:/app
+  #   depends_on:
+  #     - inventory
+  #     - rabbitmq
+  #     - redis
 
 volumes:
   postgres_data:
