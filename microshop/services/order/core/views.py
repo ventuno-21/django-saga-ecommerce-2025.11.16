@@ -11,6 +11,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import Order, OrderItem
+from .rabbitmq import publish_event
 
 
 class CreateOrderView(APIView):
@@ -39,7 +40,7 @@ class CreateOrderView(APIView):
                 )
 
         # 2. Start Saga: publish OrderCreated event
-        self.publish_event(
+        publish_event(
             "OrderCreated",
             {
                 "order_id": order_id,
@@ -57,23 +58,3 @@ class CreateOrderView(APIView):
             },
             status=201,
         )
-
-    def publish_event(self, event_name, payload):
-        # Publish events to RabbitMQ exchange
-        connection = pika.BlockingConnection(pika.ConnectionParameters("rabbitmq"))
-        channel = connection.channel()
-
-        channel.exchange_declare(
-            exchange="shop_events", exchange_type="topic", durable=True
-        )
-
-        routing_key = f"saga.{event_name}"
-
-        channel.basic_publish(
-            exchange="shop_events",
-            routing_key=routing_key,
-            body=json.dumps(payload).encode(),
-            properties=pika.BasicProperties(delivery_mode=2),  # persistent event
-        )
-
-        connection.close()

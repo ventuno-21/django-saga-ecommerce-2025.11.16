@@ -1,7 +1,7 @@
 version: '3.8'
 
 services:
-  # دیتابیس مشترک (هر سرویس بعداً می‌تونه دیتابیس جدا هم داشته باشه)
+  # same database but you can have more than one 
   postgres:
     image: postgres:15-alpine
     environment:
@@ -47,7 +47,7 @@ services:
   # ──────────────────────────
   inventory:
     build: ../services/inventory
-    command: python manage.py runserver 0.0.0.0:8000
+    command: sh -c "python manage.py migrate && python manage.py runserver 0.0.0.0:8000"
     volumes:
       - ../services/inventory:/app
     ports:
@@ -63,14 +63,12 @@ services:
   # Inventory Real Consumer (pika) – for saga compensation
   inventory_consumer:
     build: ../services/inventory
-    command: python -c "from core.rabbitmq import start_inventory_consumer; start_inventory_consumer()"
+    command: python -c "from core.rabbitmq import start_inventory_saga_consumer; start_inventory_saga_consumer()"
     volumes:
       - ../services/inventory:/app
     depends_on:
-      rabbitmq:
-        condition: service_healthy
-      postgres:
-        condition: service_healthy
+      - rabbitmq
+      - postgres
     restart: unless-stopped
 
   # inventory_worker:
@@ -82,6 +80,71 @@ services:
   #     - inventory
   #     - rabbitmq
   #     - redis
+
+
+  # ──────────────────────────
+  # Order Services
+  # ──────────────────────────
+
+  order:
+    build: ../services/order
+    command: python manage.py runserver 0.0.0.0:8001
+    ports:
+      - "8001:8001"
+    volumes:
+      - ../services/order:/app
+    depends_on:
+      - postgres
+      - rabbitmq
+
+  order_consumer:
+    build: ../services/order
+    command: python -c "from core.rabbitmq import start_order_saga_consumer; start_order_saga_consumer()"
+    volumes:
+      - ../services/order:/app
+    depends_on:
+      - rabbitmq
+      - postgres
+    restart: unless-stopped
+  # ──────────────────────────
+  # Wallet Services
+  # ──────────────────────────
+  
+  wallet:
+    build: ../services/wallet
+    command: python manage.py runserver 0.0.0.0:8002
+    volumes:
+      - ../services/wallet:/app
+    ports:
+      - "8002:8002"
+    depends_on:
+      - postgres
+      - rabbitmq
+
+  wallet_consumer:
+    build: ../services/wallet
+    command: python -c "from core.rabbitmq import start_wallet_saga_consumer; start_wallet_saga_consumer()"
+    volumes:
+      - ../services/wallet:/app
+    depends_on:
+      - rabbitmq
+      - postgres
+    restart: unless-stopped
+
+  # ──────────────────────────
+  # cart Service
+  # ──────────────────────────
+  cart:
+    build: ../services/cart
+    command: python manage.py runserver 0.0.0.0:8003
+    volumes:
+      - ../services/cart:/app
+    ports:
+      - "8003:8003"
+    depends_on:
+      - redis
+    environment:
+      - REDIS_HOST=redis
 
 volumes:
   postgres_data:
